@@ -362,13 +362,13 @@ function wErr(err,el){el.textContent=err&&(err.code==='42501'||err.status===401|
 
 /* database (Supabase) */
 const sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
-function local(coll,id,data){if(coll==='settings'){S.settings=data||{}}else if(M[coll])M[coll].set(id,data)}
+function local(coll,id,data){if(coll==='settings'){S.settings=data||{}}else if(M[coll])M[coll].set(id,coll==='tx'?{...data,id}:data)}
 async function put(coll,id,data){const {error}=await sb.from('docs').upsert({coll,id,data,updated_at:new Date().toISOString()},{onConflict:'coll,id'});if(error)throw error;local(coll,id,data);paint()}
 async function patch(coll,id,fields){const cur=(coll==='settings'?S.settings:M[coll].get(id))||{};await put(coll,id,{...cur,...fields})}
 async function del(coll,id){const {error}=await sb.from('docs').delete().eq('coll',coll).eq('id',id);if(error)throw error;if(M[coll])M[coll].delete(id);paint()}
 async function loadAll(){
  const fresh={};for(const c of COLS)fresh[c]=new Map();
- for(const coll of COLS){let from=0;for(;;){const {data,error}=await sb.from('docs').select('id,data').eq('coll',coll).order('id').range(from,from+999);if(error)throw error;for(const d of data)fresh[coll].set(d.id,d.data);if(data.length<1000)break;from+=1000}}
+ for(const coll of COLS){let from=0;for(;;){const {data,error}=await sb.from('docs').select('id,data').eq('coll',coll).order('id').range(from,from+999);if(error)throw error;for(const d of data)fresh[coll].set(d.id,coll==='tx'?{...d.data,id:d.id}:d.data);if(data.length<1000)break;from+=1000}}
  for(const c of Object.keys(M)){M[c].clear();for(const [k,v] of fresh[c])M[c].set(k,v)}
  S.settings=fresh.settings.get('main')||{};S.ready.tx=true;paint()}
 let chan=null;
@@ -382,7 +382,7 @@ async function importFile(file){const msg=$('impmsg');if(!S.ready.tx){msg.textCo
  for(const t of keep){const raw={type:t.type,prod:t.prod,start:t.start,done:t.done,desc:t.desc,amt:t.amt,fee:t.fee,cur:t.cur,state:t.state,bal:t.bal,o:t.o};const ex=S.tx.get(t.id);
   if(!ex){toSave.push({id:t.id,data:{...raw,ib:S.me,ia:nowStr()}});nw++}
   else if(ex.state!==t.state||ex.done!==t.done||ex.bal!==t.bal||ex.fee!==t.fee){toSave.push({id:t.id,data:{...ex,state:t.state,done:t.done,bal:t.bal,fee:t.fee,o:t.o}});up++}else same++}
- try{for(let i=0;i<toSave.length;i+=200){msg.textContent=`Salvo ${Math.min(i+200,toSave.length)} di ${toSave.length}…`;const chunk=toSave.slice(i,i+200).map(x=>({coll:'tx',id:x.id,data:x.data,updated_at:new Date().toISOString()}));const {error}=await sb.from('docs').upsert(chunk,{onConflict:'coll,id'});if(error)throw error;for(const x of toSave.slice(i,i+200))S.tx.set(x.id,x.data)}paint()}catch(err){wErr(err,msg);return}
+ try{for(let i=0;i<toSave.length;i+=200){msg.textContent=`Salvo ${Math.min(i+200,toSave.length)} di ${toSave.length}…`;const chunk=toSave.slice(i,i+200).map(x=>({coll:'tx',id:x.id,data:x.data,updated_at:new Date().toISOString()}));const {error}=await sb.from('docs').upsert(chunk,{onConflict:'coll,id'});if(error)throw error;for(const x of toSave.slice(i,i+200))S.tx.set(x.id,{...x.data,id:x.id})}paint()}catch(err){wErr(err,msg);return}
  msg.textContent=`Fatto: ${nw} nuovi, ${up} aggiornati, ${same} già presenti`+(rows.length-keep.length?`, ${rows.length-keep.length} ignorati perché prima del 17/12/2026`:'')+'.'}
 
 /* export */
