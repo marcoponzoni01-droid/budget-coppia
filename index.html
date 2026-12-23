@@ -440,5 +440,30 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 render();
 }
 </script>
+<script>
+/* Aggiornamento automatico: BUILD va cambiato ad ogni modifica dell'app.
+   A ogni apertura/ritorno in primo piano si legge la pagina "fresca" dal server;
+   se il BUILD e' diverso da quello in uso, si ricarica da sola. */
+(()=>{
+const BUILD='2026-12-23-1';
+let busy=false;
+async function check(){
+ if(busy||!navigator.onLine)return;busy=true;
+ try{
+  const r=await fetch(location.pathname+'?_='+Date.now(),{cache:'no-store'});
+  const t=await r.text();
+  const m=t.match(/const BUILD='([^']+)'/);
+  if(m&&m[1]!==BUILD){
+   const k='bc_reload',last=+sessionStorage.getItem(k)||0;
+   if(Date.now()-last>15000){sessionStorage.setItem(k,Date.now());location.replace(location.pathname+'?v='+encodeURIComponent(m[1]))}
+  }
+ }catch(e){}
+ busy=false;
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});
+window.addEventListener('pageshow',check);
+check();
+})();
+</script>
 </body>
 </html>
