@@ -120,6 +120,21 @@ details{margin-top:16px}
  .ov{padding:0}
  .sheet .row button{flex:1 1 auto}
 }
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--card);border-radius:999px;padding:4px;margin-top:14px}
+.tabs button{background:transparent}.tabs button[aria-pressed=true]{background:var(--blue);color:#fff;font-weight:600}
+[hidden]{display:none!important}
+.add{display:grid;grid-template-columns:minmax(0,1fr) 7.5em;gap:8px}
+.add button{padding:0 8px}
+.add input,.add select{width:100%}
+.it{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);min-height:56px}
+.it label{flex:1;display:flex;gap:12px;align-items:center;padding:10px 0;cursor:pointer;overflow-wrap:anywhere}
+.it input{width:26px;height:26px;min-width:26px}
+.it.done .nm{text-decoration:line-through;color:var(--soft)}
+.it .pr{font-variant-numeric:tabular-nums;font-weight:600;text-align:right;white-space:nowrap}
+.it button{min-width:44px;padding:0;background:transparent;color:var(--soft)}
+.pl{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.pl b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.gap{margin-top:12px}
 </style>
 </head>
 <body>
@@ -140,11 +155,37 @@ details{margin-top:16px}
     <button id="menuBtn" class="menu" aria-label="Apri il menù" aria-expanded="false" aria-controls="drawer"><span></span><span></span><span></span><b id="menuDot" hidden></b></button>
     <h1>Budget di coppia</h1>
   </div>
-  <div class="row" style="margin-top:14px"><select id="per" aria-label="Periodo"></select></div>
+  <nav class="tabs" aria-label="Sezione"><button type="button" id="tabBudget" aria-pressed="true">Budget</button><button type="button" id="tabSpesa" aria-pressed="false">Lista della spesa</button></nav>
+  <div class="row" id="perRow" style="margin-top:14px"><select id="per" aria-label="Periodo"></select></div>
   <p class="soft small" id="status">Caricamento dei dati condivisi…</p>
 </div>
 </header>
 
+<div id="vSpesa" hidden>
+<section class="band"><div class="wrap card">
+  <form id="addF">
+    <div class="add">
+      <input type="text" id="addN" list="prodList" placeholder="Cosa manca?" aria-label="Prodotto" autocomplete="off" maxlength="80" required>
+      <input type="number" id="addQ" value="1" min="1" max="99" step="1" inputmode="numeric" aria-label="Quantità">
+      <select id="addS" aria-label="Supermercato"></select>
+      <button class="pri" type="submit">Aggiungi</button>
+    </div>
+  </form>
+  <datalist id="prodList"></datalist>
+  <p class="soft small" id="netMsg" role="status"></p>
+  <div id="shopList"></div>
+  <button type="button" id="clearDone" class="gap" hidden>Togli i prodotti già presi</button>
+</div></section>
+<section class="band"><div class="wrap">
+  <div class="note small" id="forecast" style="margin-top:0"></div>
+  <h2 class="cath">Prezzi per supermercato</h2>
+  <div id="priceBox"></div>
+  <h2 class="cath">Scontrini</h2>
+  <div id="recBox"></div>
+</div></section>
+</div>
+
+<div id="vBudget">
 <section class="band"><div class="wrap">
   <div class="sum">
     <div class="soft" id="perspan"></div>
@@ -179,6 +220,7 @@ details{margin-top:16px}
   </div>
   <div class="list" id="list"></div>
 </div></section>
+</div>
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Menù">
@@ -261,9 +303,9 @@ const WHO={marco:'Marco',jenia:'Jenia'};
 const START='2026-12', GROC_END='2027-02', WEEKLY=80;
 const MESI=['Gen','Feb','Mar','Apr','Mag','Giu','Lug','Ago','Set','Ott','Nov','Dic'];
 const TR=/instant access savings|deposito senza vincoli|depositi senza vincoli|(^|[^a-z])vault|salvadanaio|to savings|from savings/;
-const S={carry:new Map(),tx:new Map(),rules:new Map(),budget:new Map(),extra:new Map(),settings:{},ready:{},per:null,canWrite:true,me:null,email:null,edit:null};
-const M={tx:S.tx,rules:S.rules,budget:S.budget,extra:S.extra,carry:S.carry};
-const COLS=['tx','rules','budget','extra','carry','settings'];
+const S={shop:new Map(),receipts:new Map(),carry:new Map(),tx:new Map(),rules:new Map(),budget:new Map(),extra:new Map(),settings:{},ready:{},per:null,canWrite:true,me:null,email:null,edit:null};
+const M={tx:S.tx,rules:S.rules,budget:S.budget,extra:S.extra,carry:S.carry,shop:S.shop,receipts:S.receipts};
+const COLS=['tx','rules','budget','extra','carry','settings','shop','receipts'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eur=new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'});
@@ -333,7 +375,7 @@ function render(){renderPeriods();const p=S.per,s=summary(p),{b}=budgetFor(p),fo
  const g=$('groc');if(p<=GROC_END){if(foc!=='gAct'){const est=Math.round(WEEKLY*perDays(p)/7),ex=S.extra.get(p),act=ex&&typeof ex.marco==='number'?ex.marco:null;g.hidden=false;g.innerHTML=`<div class="row sp"><span>Spesa settimanale pagata da Marco fuori conto (buoni pasto e soldi suoi): stima ${fm(est)} (${WEEKLY} € a settimana). Solo informativa: non entra nel budget comune né nel saldo.</span></div><div class="row" style="margin-top:8px"><label for="gAct" class="small">Importo reale</label><input type="number" id="gAct" step="0.01" min="0" inputmode="decimal" style="width:9em" value="${act==null?'':act}" placeholder="${est}"></div>`}}else g.hidden=true;
  const st=[];if(s.pending)st.push(s.pending+' in sospeso (contati nello speso, non nel saldo)');if(s.rientro)st.push('rientri da investimenti '+fm(s.rientro));if(s.interessi)st.push('interessi '+fm(s.interessi));
  $('status').textContent=(S.ready.tx?'':'Caricamento… ')+(st.join(' · ')||'Dati condivisi tra Marco e Jenia.');
- renderCheck(s);renderList(s);renderRecon(p);renderBudget(p,b,tb);renderRules()}
+ renderCheck(s);renderList(s);renderRecon(p);renderBudget(p,b,tb);renderRules();renderSpesa()}
 let rafId=0;const paint=()=>{if(!rafId)rafId=requestAnimationFrame(()=>{rafId=0;render()})};
 function quickOpts(t){const c=t.amt<0?'spesa':'rimborso',pre=t.amt<0?'':'Rimborso · ';return[...CATS.map(x=>[c+'|'+x,pre+x]),['contributo|marco','Versamento Marco'],['contributo|jenia','Versamento Jenia'],['interno|','Giroconto interno'],['rientro|','Rientro investimenti'],['ignora|','Ignora'],['altro|','Altro…']]}
 function quickSel(t){return`<button type="button" class="qkb" data-id="${esc(t.id)}">Da verificare ▾</button>`}
@@ -374,12 +416,14 @@ async function put(coll,id,data){const {error}=await sb.from('docs').upsert({col
 async function patch(coll,id,fields){const cur=(coll==='settings'?S.settings:M[coll].get(id))||{};await put(coll,id,{...cur,...fields})}
 async function del(coll,id){const {error}=await sb.from('docs').delete().eq('coll',coll).eq('id',id);if(error)throw error;if(M[coll])M[coll].delete(id);paint()}
 async function loadAll(){
+ await flush();
  const fresh={};for(const c of COLS)fresh[c]=new Map();
  for(const coll of COLS){let from=0;for(;;){const {data,error}=await sb.from('docs').select('id,data').eq('coll',coll).order('id').range(from,from+999);if(error)throw error;for(const d of data)fresh[coll].set(d.id,coll==='tx'?{...d.data,id:d.id}:d.data);if(data.length<1000)break;from+=1000}}
  for(const c of Object.keys(M)){M[c].clear();for(const [k,v] of fresh[c])M[c].set(k,v)}
+ applyQueue();
  S.settings=fresh.settings.get('main')||{};S.ready.tx=true;paint()}
 let chan=null;
-function listen(){if(chan)return;chan=sb.channel('docs-live').on('postgres_changes',{event:'*',schema:'public',table:'docs'},p=>{const r=p.eventType==='DELETE'?p.old:p.new;if(!r||!r.coll)return;if(p.eventType==='DELETE'){if(r.coll==='settings')S.settings={};else if(M[r.coll])M[r.coll].delete(r.id)}else local(r.coll,r.id,r.data);paint()}).subscribe()}
+function listen(){if(chan)return;chan=sb.channel('docs-live').on('postgres_changes',{event:'*',schema:'public',table:'docs'},p=>{const r=p.eventType==='DELETE'?p.old:p.new;if(!r||!r.coll||(r.coll==='shop'&&queue[r.id]))return;if(p.eventType==='DELETE'){if(r.coll==='settings')S.settings={};else if(M[r.coll])M[r.coll].delete(r.id)}else local(r.coll,r.id,r.data);paint()}).subscribe()}
 
 /* import */
 async function importFile(file){const msg=$('impmsg');if(!S.ready.tx){msg.textContent='Aspetta che i dati condivisi finiscano di caricare, poi riprova.';return}
@@ -429,9 +473,82 @@ document.addEventListener('change',e=>{if(e.target.id==='cIn'){const v=e.target.
 function showLogin(msg){$('login').classList.add('on');if(msg)$('lmsg').textContent=msg}
 $('lf').addEventListener('submit',async e=>{e.preventDefault();$('lmsg').textContent='Accesso in corso…';const {error}=await sb.auth.signInWithPassword({email:$('lem').value.trim(),password:$('lpw').value});if(error)$('lmsg').textContent=/confirm/i.test(error.message)?'Prima conferma l\'email: apri il messaggio che ti è arrivato e tocca il link.':'Email o password non corretti.'});
 $('lup').addEventListener('click',async()=>{const email=$('lem').value.trim(),password=$('lpw').value;if(!email||password.length<6){$('lmsg').textContent='Scrivi l\'email e scegli una password di almeno 6 caratteri.';return}$('lmsg').textContent='Creo l\'accesso…';const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});if(error){$('lmsg').textContent='Non riesco a creare l\'accesso: '+error.message;return}$('lmsg').textContent=data.session?'Accesso creato.':'Ti ho mandato un\'email: tocca il link di conferma, poi torna qui e premi Accedi.'});
-$('out').addEventListener('click',async()=>{setMenu(false);await sb.auth.signOut()});
+$('out').addEventListener('click',async()=>{setMenu(false);queue={};S.shop.clear();S.receipts.clear();await sb.auth.signOut();try{[CK,QK,MK].forEach(k=>localStorage.removeItem(k))}catch(e){}});
 $('chpw').addEventListener('click',async()=>{const p=$('npw').value;if(p.length<6){$('acmsg').textContent='Almeno 6 caratteri.';return}const {error}=await sb.auth.updateUser({password:p});$('acmsg').textContent=error?'Non riesco a cambiare la password.':'Password cambiata.';if(!error)$('npw').value=''});
 
+
+/* lista della spesa e scontrini.
+   Dati nella tabella docs: coll 'shop' {name,qty,store,done,by,at};
+   coll 'receipts' {store,date:'AAAA-MM-GG',total,lines:[{name,raw,qty,unit:'pz'|'kg',price,total}],txId?,by,at}.
+   Lo scontrino non crea mai una spesa: si collega al pagamento della banca. */
+const CK='bc_spesa',QK='bc_coda',MK='bc_me',VK='bc_vista',TK='sb-ealvvagtxoscqgfxmrbe-auth-token';
+const STORES=['Esselunga','Mix Markt'];
+function readLS(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}}
+function writeLS(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+let queue=readLS(QK,{}),flushing=false;
+{const c=readLS(CK,null);if(c){for(const[k,v]of c.shop||[])S.shop.set(k,v);for(const[k,v]of c.receipts||[])S.receipts.set(k,v)}S.me=readLS(MK,null)}
+const saveCache=()=>writeLS(CK,{shop:[...S.shop],receipts:[...S.receipts]});
+function applyQueue(){for(const[id,op]of Object.entries(queue)){if(op.t==='del')S.shop.delete(id);else if(op.t==='add'||S.shop.has(id))S.shop.set(id,op.d)}}
+function shopOp(id,t,d){const prev=queue[id];if(t==='del'){S.shop.delete(id);queue[id]={t}}else{S.shop.set(id,d);queue[id]={t:prev&&prev.t==='add'?'add':t,d}}writeLS(QK,queue);saveCache();renderSpesa();flush()}
+async function flush(){if(flushing||!Object.keys(queue).length)return renderNet();flushing=true;
+ try{for(;;){const e=Object.entries(queue)[0];if(!e)break;const[id,op]=e;
+  /* senza sessione valida update e delete non darebbero errore: meglio aspettare */
+  const{data}=await sb.auth.getSession();if(!data.session)break;
+  const at=new Date().toISOString(),tb=sb.from('docs');
+  const{error}=await(op.t==='del'?tb.delete().eq('coll','shop').eq('id',id):op.t==='add'?tb.upsert({coll:'shop',id,data:op.d,updated_at:at},{onConflict:'coll,id'}):tb.update({data:op.d,updated_at:at}).eq('coll','shop').eq('id',id));
+  if(error)break;if(queue[id]===op){delete queue[id];writeLS(QK,queue)}}}catch(e){}
+ flushing=false;renderNet()}
+function renderNet(){const n=Object.keys(queue).length;$('netMsg').textContent=!navigator.onLine?'Senza rete: puoi usare la lista, le modifiche si inviano appena torna il segnale.':n?n+(n===1?' modifica':' modifiche')+' in attesa di invio.':''}
+async function resume(){if(started){try{await loadAll()}catch(e){renderNet()}return}flush();try{const{data}=await sb.auth.getSession();if(data.session)onSession(data.session)}catch(e){}}
+
+const day=s=>Date.parse(s.slice(0,10)+'T00:00:00Z')/864e5;
+const today=()=>day(nowStr());
+const fdate=d=>d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
+const storeList=()=>[...new Set([...STORES,...[...S.receipts.values()].map(r=>r.store),...[...S.shop.values()].map(i=>i.store),'Altro negozio'])];
+function priceIndex(){const ix=new Map();for(const r of[...S.receipts.values()].sort((a,b)=>a.date.localeCompare(b.date))){if(!ix.has(r.store))ix.set(r.store,new Map());const m=ix.get(r.store);for(const l of r.lines||[]){const q=+l.qty||1,unit=l.unit==='kg'?'kg':'pz',price=+(l.price??l.total/q);if(!l.name||!isFinite(price)||price<=0)continue;const k=norm(l.name),x=m.get(k)||{name:l.name,sum:0,n:0};x.sum+=price;x.n++;x.last=price;x.lastTotal=+l.total||price*q;x.unit=unit;x.date=r.date;m.set(k,x)}}return ix}
+/* stesso nome, altrimenti l'acquisto più recente che contiene tutte le parole scritte */
+function findPrice(ix,it){const m=ix.get(it.store);if(!m)return null;const k=norm(it.name).trim();if(m.has(k))return m.get(k);const ws=k.split(/\s+/);let best=null;for(const[n,x]of m){const have=n.split(/\s+/);if(ws.every(w=>have.some(h=>h===w||(w.length>3&&h.startsWith(w.slice(0,-1)))))&&(!best||x.date>best.date))best=x}return best}
+const costOf=(x,q)=>r2((x.unit==='kg'?x.lastTotal:x.last)*q);
+function matchReceipts(){const used=new Set(),out=new Map();for(const[id,r]of[...S.receipts].sort((a,b)=>a[1].date.localeCompare(b[1].date))){let t=r.txId&&S.tx.get(r.txId);if(!t)t=[...S.tx.values()].filter(t=>!used.has(t.id)&&t.state!=='void'&&Math.abs(net(t)+r.total)<0.011&&day(t.start)-day(r.date)>=-1&&day(t.start)-day(r.date)<=4).sort((a,b)=>Math.abs(day(a.start)-day(r.date))-Math.abs(day(b.start)-day(r.date)))[0];if(t){used.add(t.id);out.set(id,t)}}return out}
+/* media settimanale sugli ultimi 56 giorni (almeno 7) */
+function weekly(list){const now=today(),w=list.filter(x=>x.d>now-56&&x.d<=now);if(!w.length)return null;const span=Math.min(56,Math.max(7,now-Math.min(...w.map(x=>x.d))+1));return{v:r2(w.reduce((s,x)=>s+x.v,0)/span*7),span}}
+function renderForecast(){const bank=[];for(const t of S.tx.values()){if(t.state==='void')continue;const e=eff(t);if(e.cat==='Groceries'&&(e.kind==='spesa'||e.kind==='rimborso'))bank.push({d:day(t.start),v:-net(t)})}
+ const a=weekly(bank),b=weekly([...S.receipts.values()].map(r=>({d:day(r.date),v:+r.total||0})));let h='<b>Previsione della spesa</b>';
+ if(a){const p=todayPer(),spent=r2(summary(p).spent.Groceries),left=Math.max(0,day(perNext(p)+'-17')-today()-1),fc=r2(spent+a.v/7*left),bu=+budgetFor(p).b.Groceries||0;
+  h+=`<p>Dal conto comune: circa <b>${fm(a.v)}</b> a settimana (categoria Groceries).</p><p>A fine periodo (${perSpan(p)}): circa <b>${fm(fc)}</b>${bu?` su ${fm(bu)} di budget. <span class="${fc>bu?'bad':'okk'}">${fc>bu?'Oltre di '+fm(fc-bu):'Restano '+fm(bu-fc)}</span>`:''}</p>`;
+  if(a.span<14)h+='<p class="soft">Stima ancora indicativa: ci sono meno di due settimane di dati.</p>'}
+ else h+='<p class="soft">Comparirà quando ci saranno pagamenti in Groceries.</p>';
+ if(b)h+=`<p>Da tutti gli scontrini (anche contanti e buoni pasto): circa <b>${fm(b.v)}</b> a settimana.</p>`;
+ $('forecast').innerHTML=h}
+const openSet=new Set();let delRec=null;
+function renderSpesa(){const ix=priceIndex(),stores=storeList(),sel=$('addS'),cur=sel.value||'Esselunga';
+ sel.innerHTML=stores.map(s=>`<option${s===cur?' selected':''}>${esc(s)}</option>`).join('');renderNames(ix);
+ const items=[...S.shop].map(([id,i])=>({id,...i}));let h='';
+ for(const st of stores){const its=items.filter(i=>i.store===st).sort((a,b)=>(!!a.done-!!b.done)||String(a.at).localeCompare(String(b.at)));if(!its.length)continue;let tot=0,known=0,todo=0;
+  const rows=its.map(i=>{const x=findPrice(ix,i),c=x?costOf(x,i.qty||1):null;if(!i.done){todo++;if(x){tot+=c;known++}}
+   return`<div class="it${i.done?' done':''}"><label><input type="checkbox" data-chk="${esc(i.id)}"${i.done?' checked':''}><span><span class="nm">${esc(i.name)}${i.qty>1?' × '+i.qty:''}</span>${x&&norm(x.name)!==norm(i.name)?`<span class="soft small" style="display:block">prezzo di: ${esc(x.name)}</span>`:''}</span></label><span class="pr">${x?fm(c):'<span class="soft small">—</span>'}</span><button type="button" data-rm="${esc(i.id)}" aria-label="Elimina ${esc(i.name)}">✕</button></div>`}).join('');
+  h+=`<h3 class="grp" style="padding-left:0">${esc(st)}</h3>${rows}${todo?`<p class="small">${known?`Stima da comprare: <b>${fm(tot)}</b>${known<todo?` <span class="soft">(${todo-known} ${todo-known===1?'prodotto':'prodotti'} senza prezzo, esclusi)</span>`:''}`:'<span class="soft">Nessun prezzo ancora: arriverà con gli scontrini.</span>'}</p>`:''}`}
+ $('shopList').innerHTML=h||'<div class="empty">La lista è vuota.</div>';$('clearDone').hidden=!items.some(i=>i.done);
+ const keep=k=>openSet.has(k)?' open':'';
+ $('priceBox').innerHTML=ix.size?[...ix].sort((a,b)=>stores.indexOf(a[0])-stores.indexOf(b[0])).map(([st,m])=>`<details class="quadra" data-k="p:${esc(st)}"${keep('p:'+st)}><summary><span>${esc(st)}</span><span class="qb soft">${m.size} ${m.size===1?'prodotto':'prodotti'}</span></summary>${[...m.values()].sort((a,b)=>a.name.localeCompare(b.name,'it')).map(x=>`<div class="pl"><span>${esc(x.name)}<span class="soft small" style="display:block">ultimo il ${fdate(x.date)}${x.n>1?' · media '+fm(x.sum/x.n):''}</span></span><b>${fm(x.last)}${x.unit==='kg'?' al kg':''}</b></div>`).join('')}</details>`).join(''):'<div class="note small soft">Ancora nessun prezzo. Manda la foto di uno scontrino in chat a Claude per inserirlo.</div>';
+ const match=matchReceipts();
+ $('recBox').innerHTML=S.receipts.size?[...S.receipts].sort((a,b)=>b[1].date.localeCompare(a[1].date)).map(([id,r])=>{const t=match.get(id);return`<details class="quadra" data-k="r:${esc(id)}"${keep('r:'+id)}><summary><span>${esc(r.store)} · ${fdate(r.date)}</span><span class="qb">${fm(r.total)}</span></summary><p class="soft small">${t?'Collegato al pagamento del '+fd(t.start)+' («'+esc(t.desc)+'»).':'Nessun pagamento uguale sul conto comune (contanti, buoni pasto, altra carta o non ancora sincronizzato). Non entra nel budget.'}</p>${(r.lines||[]).map(l=>`<div class="pl"><span>${esc(l.name)}${l.qty&&l.qty!==1?' · '+String(l.qty).replace('.',',')+(l.unit==='kg'?' kg':' pz'):''}</span><b>${fm(l.total)}</b></div>`).join('')}<p><button type="button" data-delrec="${esc(id)}">${delRec===id?'Tocca ancora per eliminare':'Elimina scontrino'}</button></p></details>`}).join(''):'<div class="note small soft">Nessuno scontrino inserito.</div>';
+ renderForecast();renderNet();saveCache()}
+function renderNames(ix){const m=(ix||priceIndex()).get($('addS').value);$('prodList').innerHTML=m?[...m.values()].map(x=>`<option value="${esc(x.name)}">`).join(''):''}
+function setView(v){const sp=v==='spesa';$('vSpesa').hidden=!sp;$('vBudget').hidden=sp;$('perRow').hidden=sp;$('status').hidden=sp;$('tabSpesa').setAttribute('aria-pressed',sp);$('tabBudget').setAttribute('aria-pressed',!sp);writeLS(VK,sp?'spesa':'budget');renderNet()}
+$('tabBudget').addEventListener('click',()=>setView('budget'));
+$('tabSpesa').addEventListener('click',()=>setView('spesa'));
+$('addS').addEventListener('change',()=>renderNames());
+$('addF').addEventListener('submit',e=>{e.preventDefault();const name=$('addN').value.trim();if(!name)return;const store=$('addS').value,qty=Math.min(99,Math.max(1,Math.round(+$('addQ').value)||1));
+ const same=[...S.shop].find(([,i])=>i.store===store&&norm(i.name)===norm(name));
+ if(same)shopOp(same[0],'upd',{...same[1],qty:same[1].done?qty:Math.min(99,(same[1].qty||1)+qty),done:false,by:S.me,at:nowStr()});
+ else shopOp(Date.now().toString(36)+Math.random().toString(36).slice(2,7),'add',{name,qty,store,done:false,by:S.me,at:nowStr()});
+ $('addN').value='';$('addQ').value=1;$('addN').focus()});
+$('shopList').addEventListener('change',e=>{const id=e.target.dataset.chk,i=id&&S.shop.get(id);if(i)shopOp(id,'upd',{...i,done:e.target.checked,by:S.me})});
+$('shopList').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b)shopOp(b.dataset.rm,'del')});
+$('clearDone').addEventListener('click',()=>{for(const[id,i]of[...S.shop])if(i.done)shopOp(id,'del')});
+$('vSpesa').addEventListener('toggle',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)openSet[e.target.open?'add':'delete'](k)},true);
+$('recBox').addEventListener('click',e=>{const b=e.target.closest('[data-delrec]');if(!b)return;const id=b.dataset.delrec;if(delRec!==id){delRec=id;b.textContent='Tocca ancora per eliminare';return}delRec=null;del('receipts',id).then(saveCache).catch(()=>{b.textContent='Non riuscito: controlla la connessione'})});
 
 /* banca (Enable Banking) */
 async function bkStatus(){
@@ -467,17 +584,26 @@ $('bkSync').addEventListener('click',bkSync);
 (()=>{const q=new URLSearchParams(location.search);const r=q.get('bank');if(r){history.replaceState(null,'',location.pathname);setTimeout(()=>{$('bkMsg').textContent=r==='ok'?'Revolut collegato. Tocca «Sincronizza ora» per scaricare i movimenti.':'Collegamento non riuscito. Riprova.';setMenu(true)},800)}})();
 let started=false;
 async function onSession(session){
- if(!session){S.me=null;S.email=null;started=false;if(chan){sb.removeChannel(chan);chan=null}showLogin();return}
+ if(!session){
+  /* senza rete la sessione non si rinnova ma resta salvata: non chiedere di nuovo l'accesso */
+  if(localStorage.getItem(TK)){$('status').textContent='Senza rete: la lista della spesa è disponibile, il resto si aggiorna appena torna il segnale.';return}
+  S.me=null;S.email=null;started=false;if(chan){sb.removeChannel(chan);chan=null}showLogin();return}
  S.email=(session.user.email||'').toLowerCase();S.me=NAMES[S.email]||S.email.split('@')[0];$('acct').textContent='Sei dentro come '+S.me+' ('+S.email+').';
+ writeLS(MK,S.me);
  const {data:ok,error}=await sb.rpc('is_member');
- if(error||!ok){showLogin('Questo account non è abilitato: usa l\'email di Marco o di Jenia.');await sb.auth.signOut();return}
+ if(error){$('status').textContent='Non riesco a collegarmi: la lista della spesa resta disponibile.';return}
+ if(!ok){showLogin('Questo account non è abilitato: usa l\'email di Marco o di Jenia.');await sb.auth.signOut();return}
  $('login').classList.remove('on');
  if(started)return;started=true;
  bkStatus();
  try{await loadAll();listen()}catch(e){$('status').textContent='Non riesco a caricare i dati: controlla la connessione.';started=false}
 }
-sb.auth.onAuthStateChange((ev,session)=>{if(ev==='INITIAL_SESSION'||ev==='SIGNED_IN'||ev==='SIGNED_OUT'||ev==='USER_UPDATED')setTimeout(()=>onSession(session),0)});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&started)loadAll().catch(()=>{})});
+sb.auth.onAuthStateChange((ev,session)=>{if(ev==='INITIAL_SESSION'||ev==='SIGNED_IN'||ev==='SIGNED_OUT'||ev==='USER_UPDATED'||ev==='TOKEN_REFRESHED')setTimeout(()=>onSession(session),0)});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resume()});
+window.addEventListener('online',resume);
+window.addEventListener('offline',renderNet);
+setInterval(()=>{if(Object.keys(queue).length)flush()},20000);
+setView(readLS(VK,'budget'));
 render();
 }
 </script>
@@ -486,7 +612,7 @@ render();
    A ogni apertura/ritorno in primo piano si legge la pagina "fresca" dal server;
    se il BUILD e' diverso da quello in uso, si ricarica da sola. */
 (()=>{
-const BUILD='2026-12-27-1';
+const BUILD='2026-12-27-2';
 let busy=false;
 async function check(){
  if(busy||!navigator.onLine)return;busy=true;
@@ -504,6 +630,7 @@ async function check(){
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});
 window.addEventListener('pageshow',check);
 check();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 </script>
 </body>
