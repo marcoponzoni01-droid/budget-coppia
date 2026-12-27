@@ -195,6 +195,13 @@ details{margin-top:16px}
     <p class="msg small" id="impmsg"></p>
   </div>
   <div class="dsec card">
+    <h2>Banca (Revolut)</h2>
+    <p class="soft small" id="bkStatus">Controllo lo stato del collegamento…</p>
+    <div class="row"><button class="pri" id="bkSync" type="button">Sincronizza ora</button><button id="bkLink" type="button">Collega Revolut</button></div>
+    <p class="msg small" id="bkMsg"></p>
+    <p class="soft small">Il 17 di ogni mese l'app scarica da sola i movimenti nuovi. «Sincronizza ora» aggiunge in qualsiasi momento quelli non ancora presenti, senza doppioni. Il collegamento va confermato su Revolut circa ogni 6 mesi.</p>
+  </div>
+  <div class="dsec card">
     <h2 id="chkTitle">Da verificare</h2>
     <div id="check"></div>
   </div>
@@ -425,6 +432,39 @@ $('lup').addEventListener('click',async()=>{const email=$('lem').value.trim(),pa
 $('out').addEventListener('click',async()=>{setMenu(false);await sb.auth.signOut()});
 $('chpw').addEventListener('click',async()=>{const p=$('npw').value;if(p.length<6){$('acmsg').textContent='Almeno 6 caratteri.';return}const {error}=await sb.auth.updateUser({password:p});$('acmsg').textContent=error?'Non riesco a cambiare la password.':'Password cambiata.';if(!error)$('npw').value=''});
 
+
+/* banca (Enable Banking) */
+async function bkStatus(){
+ const el=$('bkStatus');
+ const {data,error}=await sb.from('bank_connections').select('status,valid_until,last_sync_at,created_at').order('created_at',{ascending:false}).limit(1);
+ if(error){el.textContent='Non riesco a leggere lo stato del collegamento.';return}
+ const c=data&&data[0];
+ if(!c||c.status!=='active'){el.textContent=c&&c.status==='expired'?'Il collegamento è scaduto: tocca «Collega Revolut» e conferma su Revolut.':'Revolut non è ancora collegato.';$('bkLink').textContent='Collega Revolut';return}
+ const v=c.valid_until?new Date(c.valid_until):null,days=v?Math.ceil((v-new Date())/864e5):null;
+ const ls=c.last_sync_at?new Date(c.last_sync_at).toLocaleString('it-IT',{dateStyle:'short',timeStyle:'short'}):'mai';
+ el.textContent='Collegato. Ultimo aggiornamento: '+ls+(v?'. Valido fino al '+v.toLocaleDateString('it-IT')+(days<=14?' (scade tra '+days+' giorni: rinnova).':'.'):'.');
+ $('bkLink').textContent=days!==null&&days<=14?'Rinnova il collegamento':'Ricollega Revolut';
+}
+async function bkLink(){
+ const m=$('bkMsg');m.textContent='Apro Revolut…';
+ const {data,error}=await sb.functions.invoke('eb-auth',{body:{}});
+ if(error||!data||!data.url){m.textContent='Non riesco ad avviare il collegamento. Riprova tra poco.';return}
+ location.href=data.url;
+}
+async function bkSync(){
+ const m=$('bkMsg'),b=$('bkSync');b.disabled=true;m.textContent='Scarico i movimenti…';
+ try{
+  const {data,error}=await sb.functions.invoke('eb-sync',{body:{}});
+  let r=data;
+  if(error){try{r=await error.context.json()}catch(_){r=null}}
+  if(r&&r.ok)m.textContent=r.nuovi?('Aggiunti '+r.nuovi+' movimenti nuovi.'):'Tutto già aggiornato: nessun movimento nuovo.';
+  else m.textContent=(r&&r.error)||'Sincronizzazione non riuscita. Riprova tra poco.';
+ }catch(e){m.textContent='Sincronizzazione non riuscita. Controlla la connessione.'}
+ b.disabled=false;bkStatus();
+}
+$('bkLink').addEventListener('click',bkLink);
+$('bkSync').addEventListener('click',bkSync);
+(()=>{const q=new URLSearchParams(location.search);const r=q.get('bank');if(r){history.replaceState(null,'',location.pathname);setTimeout(()=>{$('bkMsg').textContent=r==='ok'?'Revolut collegato. Tocca «Sincronizza ora» per scaricare i movimenti.':'Collegamento non riuscito. Riprova.';setMenu(true)},800)}})();
 let started=false;
 async function onSession(session){
  if(!session){S.me=null;S.email=null;started=false;if(chan){sb.removeChannel(chan);chan=null}showLogin();return}
@@ -433,6 +473,7 @@ async function onSession(session){
  if(error||!ok){showLogin('Questo account non è abilitato: usa l\'email di Marco o di Jenia.');await sb.auth.signOut();return}
  $('login').classList.remove('on');
  if(started)return;started=true;
+ bkStatus();
  try{await loadAll();listen()}catch(e){$('status').textContent='Non riesco a caricare i dati: controlla la connessione.';started=false}
 }
 sb.auth.onAuthStateChange((ev,session)=>{if(ev==='INITIAL_SESSION'||ev==='SIGNED_IN'||ev==='SIGNED_OUT'||ev==='USER_UPDATED')setTimeout(()=>onSession(session),0)});
@@ -445,7 +486,7 @@ render();
    A ogni apertura/ritorno in primo piano si legge la pagina "fresca" dal server;
    se il BUILD e' diverso da quello in uso, si ricarica da sola. */
 (()=>{
-const BUILD='2026-12-23-1';
+const BUILD='2026-12-27-1';
 let busy=false;
 async function check(){
  if(busy||!navigator.onLine)return;busy=true;
