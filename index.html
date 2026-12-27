@@ -130,6 +130,7 @@ details{margin-top:16px}
 .add input,.add select{width:100%}
 .it{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);min-height:56px}
 .it label{flex:1;display:flex;gap:12px;align-items:center;padding:10px 0;cursor:pointer;overflow-wrap:anywhere}
+.store{margin:24px 0 0}
 .it input{width:26px;height:26px;min-height:26px;min-width:26px}
 .it.done .nm{text-decoration:line-through;color:var(--soft)}
 .it .pr{font-variant-numeric:tabular-nums;font-weight:600;text-align:right;white-space:nowrap}
@@ -170,6 +171,7 @@ details{margin-top:16px}
       <input type="text" id="addN" list="prodList" placeholder="Nuovo prodotto" aria-label="Prodotto" autocomplete="off" maxlength="80" required>
       <button class="pri" type="submit">Aggiungi</button>
       <select id="addC" aria-label="Reparto" style="grid-column:1/3"></select>
+      <select id="addS" aria-label="Supermercato" style="grid-column:1/3"></select>
       <input type="text" id="addNew" placeholder="Nome del nuovo reparto" aria-label="Nome del nuovo reparto" maxlength="40" style="grid-column:1/3" hidden>
     </div>
   </form>
@@ -496,7 +498,7 @@ $('chpw').addEventListener('click',async()=>{const p=$('npw').value;if(p.length<
    coll 'receipts' {store,date:'AAAA-MM-GG',total,lines:[{name,raw,qty,unit:'pz'|'kg',price,total}],txId?,by,at}.
    Lo scontrino non crea mai una spesa: si collega al pagamento della banca. */
 const CK='bc_spesa',QK='bc_coda',MK='bc_me',VK='bc_vista',TK='sb-ealvvagtxoscqgfxmrbe-auth-token';
-const STORES=['Esselunga','Negozio russo'];
+const STORES=['Esselunga','Mix Markt'];
 const NEWC='__nuovo',catName=i=>i.cat||'Altro';
 function readLS(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}}
 function writeLS(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
@@ -542,14 +544,18 @@ function catMap(){const m=new Map();for(const it of[...S.shop].map(([id,i])=>({i
 function catOptions(sel,cats,v){const list=cats.length?cats:['Altro'];sel.innerHTML=list.map(c=>`<option value="${esc(c)}"${c===v?' selected':''}>${esc(c)}</option>`).join('')+`<option value="${NEWC}"${v===NEWC?' selected':''}>Nuovo reparto…</option>`}
 function renderSpesa(){const ix=priceIndex(),stores=storeList(),cats=catMap(),names=[...cats.keys()];
  catOptions($('addC'),names,$('addC').value);$('addNew').hidden=$('addC').value!==NEWC;renderNames(ix);
+ const at=$('addS').value||storeOf($('addC').value);$('addS').innerHTML=stores.map(x=>`<option${x===at?' selected':''}>${esc(x)}</option>`).join('');
  let h='',tot=0,known=0,todo=0;
- for(const[c,all]of cats){const its=onlyBuy&&!editing?all.filter(i=>!i.done):all;
-  for(const i of all)if(!i.done){todo++;const x=findPrice(ix,i);if(x){tot+=costOf(x,1);known++}}
-  if(!its.length)continue;
-  h+=`<div class="cat"><h3 class="grp">${esc(c)}</h3>${editing?`<button type="button" data-cat="${esc(c)}">Rinomina</button>`:''}</div>`;
-  h+=its.map(i=>{const x=findPrice(ix,i),other=x&&norm(x.name)!==norm(i.name)?`<span class="soft small" style="display:block">prezzo di: ${esc(x.name)}</span>`:'';
-   return editing?`<div class="it"><button type="button" class="ren" data-edit="${esc(i.id)}">${esc(i.name)} <span class="soft">✎</span></button><button type="button" data-rm="${esc(i.id)}" aria-label="Elimina ${esc(i.name)}">✕</button></div>`
-   :`<div class="it${i.done?' done':''}"><label><input type="checkbox" data-chk="${esc(i.id)}"${i.done?' checked':''}><span><span class="nm">${esc(i.name)}</span>${other}</span></label>${x?`<span class="pr">${fm(costOf(x,1))}</span>`:''}</div>`}).join('')}
+ for(const st of stores){let part='',sum=0,sk=0,st0=0;
+  for(const[c,every]of cats){const all=every.filter(i=>(i.store||'Esselunga')===st),its=onlyBuy&&!editing?all.filter(i=>!i.done):all;
+   for(const i of all)if(!i.done){st0++;const x=findPrice(ix,i);if(x){sum+=costOf(x,1);sk++}}
+   if(!its.length)continue;
+   part+=`<div class="cat"><h3 class="grp">${esc(c)}</h3>${editing?`<button type="button" data-cat="${esc(c)}">Rinomina</button>`:''}</div>`;
+   part+=its.map(i=>{const x=findPrice(ix,i),other=x&&norm(x.name)!==norm(i.name)?`<span class="soft small" style="display:block">prezzo di: ${esc(x.name)}</span>`:'';
+    return editing?`<div class="it"><button type="button" class="ren" data-edit="${esc(i.id)}">${esc(i.name)} <span class="soft">✎</span></button><button type="button" data-rm="${esc(i.id)}" aria-label="Elimina ${esc(i.name)}">✕</button></div>`
+    :`<div class="it${i.done?' done':''}"><label><input type="checkbox" data-chk="${esc(i.id)}"${i.done?' checked':''}><span><span class="nm">${esc(i.name)}</span>${other}</span></label>${x?`<span class="pr">${fm(costOf(x,1))}</span>`:''}</div>`}).join('')}
+  todo+=st0;known+=sk;tot+=sum;
+  if(part)h+=`<h2 class="store">${esc(st)}</h2>${sk&&!editing?`<p class="small">Stima da comprare: <b>${fm(sum)}</b></p>`:''}${part}`}
  $('shopList').innerHTML=h||`<div class="empty gap">${S.shop.size?'Non c\'è niente da comprare.':'La lista è vuota.'}</div>`;
  $('shopHint').innerHTML=editing?'Tocca un prodotto per rinominarlo o spostarlo, ✕ per eliminarlo.':S.shop.size?`Togli la spunta a ciò che manca. <b>${todo} da comprare</b>${known?`, stima ${fm(tot)}${known<todo?` (${todo-known} senza prezzo, ${todo-known===1?'escluso':'esclusi'})`:''}`:''}.`:'';
  const keep=k=>openSet.has(k)?' open':'';
@@ -562,14 +568,14 @@ function setView(v){const sp=v==='spesa';$('vSpesa').hidden=!sp;$('vBudget').hid
 $('tabBudget').addEventListener('click',()=>setView('budget'));
 $('tabSpesa').addEventListener('click',()=>setView('spesa'));
 const newItem=(name,cat,store)=>shopOp(Date.now().toString(36)+Math.random().toString(36).slice(2,7),'add',{name,cat,store,done:false,ord:Date.now(),by:S.me,at:nowStr()});
-const storeOf=c=>catMap().get(c)?.[0]?.store||(/russ/.test(norm(c))?'Negozio russo':'Esselunga');
+const storeOf=c=>catMap().get(c)?.[0]?.store||(/russ/.test(norm(c))?'Mix Markt':'Esselunga');
 /* reparto scritto a mano: se esiste già (anche con maiuscole diverse) si usa quello */
 const realCat=(sel,inp)=>{if(sel.value!==NEWC)return sel.value;const v=inp.value.trim();return[...catMap().keys()].find(c=>norm(c)===norm(v))||v};
-$('addC').addEventListener('change',()=>{$('addNew').hidden=$('addC').value!==NEWC;if(!$('addNew').hidden)$('addNew').focus()});
+$('addC').addEventListener('change',()=>{$('addS').value=storeOf($('addC').value);$('addNew').hidden=$('addC').value!==NEWC;if(!$('addNew').hidden)$('addNew').focus()});
 $('addF').addEventListener('submit',e=>{e.preventDefault();const name=$('addN').value.trim();if(!name)return;const cat=realCat($('addC'),$('addNew'));if(!cat){$('addNew').focus();return}
  const same=[...S.shop].find(([,i])=>norm(i.name)===norm(name));
  if(same){shopOp(same[0],'upd',{...same[1],done:false,by:S.me,at:nowStr()});$('impmsg').textContent=''}
- else newItem(name,cat,storeOf(cat));
+ else newItem(name,cat,$('addS').value);
  $('addN').value='';$('addNew').value='';catOptions($('addC'),[...catMap().keys()],cat);$('addNew').hidden=true;
  $('netMsg').textContent=same?'«'+same[1].name+'» era già in lista ('+catName(same[1])+'): ora è da comprare.':'Aggiunto in '+cat+'.'});
 $('onlyB').addEventListener('click',()=>{onlyBuy=!onlyBuy;$('onlyB').setAttribute('aria-pressed',onlyBuy);$('onlyB').classList.toggle('pri',onlyBuy);renderSpesa()});
@@ -656,7 +662,7 @@ render();
    A ogni apertura/ritorno in primo piano si legge la pagina "fresca" dal server;
    se il BUILD e' diverso da quello in uso, si ricarica da sola. */
 (()=>{
-const BUILD='2026-12-27-3';
+const BUILD='2026-12-27-4';
 let busy=false;
 async function check(){
  if(busy||!navigator.onLine)return;busy=true;
