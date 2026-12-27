@@ -123,12 +123,14 @@ details{margin-top:16px}
 .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--card);border-radius:999px;padding:4px;margin-top:14px}
 .tabs button{background:transparent}.tabs button[aria-pressed=true]{background:var(--blue);color:#fff;font-weight:600}
 [hidden]{display:none!important}
-.add{display:grid;grid-template-columns:minmax(0,1fr) 7.5em;gap:8px}
-.add button{padding:0 8px}
+.add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.sheet input[type=text]{width:100%}
+.cat{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}.cat .grp{padding:12px 0 4px}
+.it button.ren{flex:1;text-align:left;color:var(--ink);border-radius:0;padding:8px 0;font-weight:400;overflow-wrap:anywhere}
 .add input,.add select{width:100%}
 .it{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);min-height:56px}
 .it label{flex:1;display:flex;gap:12px;align-items:center;padding:10px 0;cursor:pointer;overflow-wrap:anywhere}
-.it input{width:26px;height:26px;min-width:26px}
+.it input{width:26px;height:26px;min-height:26px;min-width:26px}
 .it.done .nm{text-decoration:line-through;color:var(--soft)}
 .it .pr{font-variant-numeric:tabular-nums;font-weight:600;text-align:right;white-space:nowrap}
 .it button{min-width:44px;padding:0;background:transparent;color:var(--soft)}
@@ -165,16 +167,17 @@ details{margin-top:16px}
 <section class="band"><div class="wrap card">
   <form id="addF">
     <div class="add">
-      <input type="text" id="addN" list="prodList" placeholder="Cosa manca?" aria-label="Prodotto" autocomplete="off" maxlength="80" required>
-      <input type="number" id="addQ" value="1" min="1" max="99" step="1" inputmode="numeric" aria-label="Quantità">
-      <select id="addS" aria-label="Supermercato"></select>
+      <input type="text" id="addN" list="prodList" placeholder="Nuovo prodotto" aria-label="Prodotto" autocomplete="off" maxlength="80" required>
       <button class="pri" type="submit">Aggiungi</button>
+      <select id="addC" aria-label="Reparto" style="grid-column:1/3"></select>
+      <input type="text" id="addNew" placeholder="Nome del nuovo reparto" aria-label="Nome del nuovo reparto" maxlength="40" style="grid-column:1/3" hidden>
     </div>
   </form>
+  <div class="row sp gap"><button type="button" id="onlyB" aria-pressed="false">Solo da comprare</button><button type="button" id="editB" aria-pressed="false">Modifica lista</button></div>
+  <p class="soft small" id="shopHint"></p>
   <datalist id="prodList"></datalist>
   <p class="soft small" id="netMsg" role="status"></p>
   <div id="shopList"></div>
-  <button type="button" id="clearDone" class="gap" hidden>Togli i prodotti già presi</button>
 </div></section>
 <section class="band"><div class="wrap">
   <div class="note small" id="forecast" style="margin-top:0"></div>
@@ -267,6 +270,17 @@ details{margin-top:16px}
     <button id="out" style="margin-top:8px">Esci</button>
   </div>
 </aside>
+
+<div class="ov" id="sov" role="dialog" aria-modal="true" aria-labelledby="sTitle">
+  <form class="sheet" id="sForm">
+    <h2 id="sTitle"></h2>
+    <label for="sName">Nome</label><input type="text" id="sName" maxlength="80" required>
+    <div id="sItem"><label for="sCat">Reparto</label><select id="sCat"></select>
+    <input type="text" id="sNew" placeholder="Nome del nuovo reparto" aria-label="Nome del nuovo reparto" maxlength="40" class="gap" hidden>
+    <label for="sStore">Supermercato (per il prezzo)</label><select id="sStore"></select></div>
+    <div class="row" style="margin-top:12px"><button class="pri" type="submit">Salva</button><button type="button" id="sDel"></button><button type="button" id="sClose">Annulla</button></div>
+  </form>
+</div>
 
 <div class="ov" id="ov" role="dialog" aria-modal="true" aria-labelledby="edTitle">
   <div class="sheet">
@@ -478,11 +492,12 @@ $('chpw').addEventListener('click',async()=>{const p=$('npw').value;if(p.length<
 
 
 /* lista della spesa e scontrini.
-   Dati nella tabella docs: coll 'shop' {name,qty,store,done,by,at};
+   Dati nella tabella docs: coll 'shop' {name,cat,store,done,ord,by,at};
    coll 'receipts' {store,date:'AAAA-MM-GG',total,lines:[{name,raw,qty,unit:'pz'|'kg',price,total}],txId?,by,at}.
    Lo scontrino non crea mai una spesa: si collega al pagamento della banca. */
 const CK='bc_spesa',QK='bc_coda',MK='bc_me',VK='bc_vista',TK='sb-ealvvagtxoscqgfxmrbe-auth-token';
-const STORES=['Esselunga','Mix Markt'];
+const STORES=['Esselunga','Negozio russo'];
+const NEWC='__nuovo',catName=i=>i.cat||'Altro';
 function readLS(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}}
 function writeLS(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 let queue=readLS(QK,{}),flushing=false;
@@ -521,32 +536,61 @@ function renderForecast(){const bank=[];for(const t of S.tx.values()){if(t.state
  if(b)h+=`<p>Da tutti gli scontrini (anche contanti e buoni pasto): circa <b>${fm(b.v)}</b> a settimana.</p>`;
  $('forecast').innerHTML=h}
 const openSet=new Set();let delRec=null;
-function renderSpesa(){const ix=priceIndex(),stores=storeList(),sel=$('addS'),cur=sel.value||'Esselunga';
- sel.innerHTML=stores.map(s=>`<option${s===cur?' selected':''}>${esc(s)}</option>`).join('');renderNames(ix);
- const items=[...S.shop].map(([id,i])=>({id,...i}));let h='';
- for(const st of stores){const its=items.filter(i=>i.store===st).sort((a,b)=>(!!a.done-!!b.done)||String(a.at).localeCompare(String(b.at)));if(!its.length)continue;let tot=0,known=0,todo=0;
-  const rows=its.map(i=>{const x=findPrice(ix,i),c=x?costOf(x,i.qty||1):null;if(!i.done){todo++;if(x){tot+=c;known++}}
-   return`<div class="it${i.done?' done':''}"><label><input type="checkbox" data-chk="${esc(i.id)}"${i.done?' checked':''}><span><span class="nm">${esc(i.name)}${i.qty>1?' × '+i.qty:''}</span>${x&&norm(x.name)!==norm(i.name)?`<span class="soft small" style="display:block">prezzo di: ${esc(x.name)}</span>`:''}</span></label><span class="pr">${x?fm(c):'<span class="soft small">—</span>'}</span><button type="button" data-rm="${esc(i.id)}" aria-label="Elimina ${esc(i.name)}">✕</button></div>`}).join('');
-  h+=`<h3 class="grp" style="padding-left:0">${esc(st)}</h3>${rows}${todo?`<p class="small">${known?`Stima da comprare: <b>${fm(tot)}</b>${known<todo?` <span class="soft">(${todo-known} ${todo-known===1?'prodotto':'prodotti'} senza prezzo, esclusi)</span>`:''}`:'<span class="soft">Nessun prezzo ancora: arriverà con gli scontrini.</span>'}</p>`:''}`}
- $('shopList').innerHTML=h||'<div class="empty">La lista è vuota.</div>';$('clearDone').hidden=!items.some(i=>i.done);
+let onlyBuy=false,editing=false,sheet=null,delArm=false;
+/* reparti nell'ordine della lista (campo ord) */
+function catMap(){const m=new Map();for(const it of[...S.shop].map(([id,i])=>({id,...i})).sort((a,b)=>(a.ord??9e15)-(b.ord??9e15))){const c=catName(it);if(!m.has(c))m.set(c,[]);m.get(c).push(it)}return m}
+function catOptions(sel,cats,v){const list=cats.length?cats:['Altro'];sel.innerHTML=list.map(c=>`<option value="${esc(c)}"${c===v?' selected':''}>${esc(c)}</option>`).join('')+`<option value="${NEWC}"${v===NEWC?' selected':''}>Nuovo reparto…</option>`}
+function renderSpesa(){const ix=priceIndex(),stores=storeList(),cats=catMap(),names=[...cats.keys()];
+ catOptions($('addC'),names,$('addC').value);$('addNew').hidden=$('addC').value!==NEWC;renderNames(ix);
+ let h='',tot=0,known=0,todo=0;
+ for(const[c,all]of cats){const its=onlyBuy&&!editing?all.filter(i=>!i.done):all;
+  for(const i of all)if(!i.done){todo++;const x=findPrice(ix,i);if(x){tot+=costOf(x,1);known++}}
+  if(!its.length)continue;
+  h+=`<div class="cat"><h3 class="grp">${esc(c)}</h3>${editing?`<button type="button" data-cat="${esc(c)}">Rinomina</button>`:''}</div>`;
+  h+=its.map(i=>{const x=findPrice(ix,i),other=x&&norm(x.name)!==norm(i.name)?`<span class="soft small" style="display:block">prezzo di: ${esc(x.name)}</span>`:'';
+   return editing?`<div class="it"><button type="button" class="ren" data-edit="${esc(i.id)}">${esc(i.name)} <span class="soft">✎</span></button><button type="button" data-rm="${esc(i.id)}" aria-label="Elimina ${esc(i.name)}">✕</button></div>`
+   :`<div class="it${i.done?' done':''}"><label><input type="checkbox" data-chk="${esc(i.id)}"${i.done?' checked':''}><span><span class="nm">${esc(i.name)}</span>${other}</span></label>${x?`<span class="pr">${fm(costOf(x,1))}</span>`:''}</div>`}).join('')}
+ $('shopList').innerHTML=h||`<div class="empty gap">${S.shop.size?'Non c\'è niente da comprare.':'La lista è vuota.'}</div>`;
+ $('shopHint').innerHTML=editing?'Tocca un prodotto per rinominarlo o spostarlo, ✕ per eliminarlo.':S.shop.size?`Togli la spunta a ciò che manca. <b>${todo} da comprare</b>${known?`, stima ${fm(tot)}${known<todo?` (${todo-known} senza prezzo, ${todo-known===1?'escluso':'esclusi'})`:''}`:''}.`:'';
  const keep=k=>openSet.has(k)?' open':'';
  $('priceBox').innerHTML=ix.size?[...ix].sort((a,b)=>stores.indexOf(a[0])-stores.indexOf(b[0])).map(([st,m])=>`<details class="quadra" data-k="p:${esc(st)}"${keep('p:'+st)}><summary><span>${esc(st)}</span><span class="qb soft">${m.size} ${m.size===1?'prodotto':'prodotti'}</span></summary>${[...m.values()].sort((a,b)=>a.name.localeCompare(b.name,'it')).map(x=>`<div class="pl"><span>${esc(x.name)}<span class="soft small" style="display:block">ultimo il ${fdate(x.date)}${x.n>1?' · media '+fm(x.sum/x.n):''}</span></span><b>${fm(x.last)}${x.unit==='kg'?' al kg':''}</b></div>`).join('')}</details>`).join(''):'<div class="note small soft">Ancora nessun prezzo. Manda la foto di uno scontrino in chat a Claude per inserirlo.</div>';
  const match=matchReceipts();
  $('recBox').innerHTML=S.receipts.size?[...S.receipts].sort((a,b)=>b[1].date.localeCompare(a[1].date)).map(([id,r])=>{const t=match.get(id);return`<details class="quadra" data-k="r:${esc(id)}"${keep('r:'+id)}><summary><span>${esc(r.store)} · ${fdate(r.date)}</span><span class="qb">${fm(r.total)}</span></summary><p class="soft small">${t?'Collegato al pagamento del '+fd(t.start)+' («'+esc(t.desc)+'»).':'Nessun pagamento uguale sul conto comune (contanti, buoni pasto, altra carta o non ancora sincronizzato). Non entra nel budget.'}</p>${(r.lines||[]).map(l=>`<div class="pl"><span>${esc(l.name)}${l.qty&&l.qty!==1?' · '+String(l.qty).replace('.',',')+(l.unit==='kg'?' kg':' pz'):''}</span><b>${fm(l.total)}</b></div>`).join('')}<p><button type="button" data-delrec="${esc(id)}">${delRec===id?'Tocca ancora per eliminare':'Elimina scontrino'}</button></p></details>`}).join(''):'<div class="note small soft">Nessuno scontrino inserito.</div>';
  renderForecast();renderNet();saveCache()}
-function renderNames(ix){const m=(ix||priceIndex()).get($('addS').value);$('prodList').innerHTML=m?[...m.values()].map(x=>`<option value="${esc(x.name)}">`).join(''):''}
+function renderNames(ix){const names=new Set([...(ix||priceIndex()).values()].flatMap(m=>[...m.values()].map(x=>x.name)));$('prodList').innerHTML=[...names].map(n=>`<option value="${esc(n)}">`).join('')}
 function setView(v){const sp=v==='spesa';$('vSpesa').hidden=!sp;$('vBudget').hidden=sp;$('perRow').hidden=sp;$('status').hidden=sp;$('tabSpesa').setAttribute('aria-pressed',sp);$('tabBudget').setAttribute('aria-pressed',!sp);writeLS(VK,sp?'spesa':'budget');renderNet()}
 $('tabBudget').addEventListener('click',()=>setView('budget'));
 $('tabSpesa').addEventListener('click',()=>setView('spesa'));
-$('addS').addEventListener('change',()=>renderNames());
-$('addF').addEventListener('submit',e=>{e.preventDefault();const name=$('addN').value.trim();if(!name)return;const store=$('addS').value,qty=Math.min(99,Math.max(1,Math.round(+$('addQ').value)||1));
- const same=[...S.shop].find(([,i])=>i.store===store&&norm(i.name)===norm(name));
- if(same)shopOp(same[0],'upd',{...same[1],qty:same[1].done?qty:Math.min(99,(same[1].qty||1)+qty),done:false,by:S.me,at:nowStr()});
- else shopOp(Date.now().toString(36)+Math.random().toString(36).slice(2,7),'add',{name,qty,store,done:false,by:S.me,at:nowStr()});
- $('addN').value='';$('addQ').value=1;$('addN').focus()});
+const newItem=(name,cat,store)=>shopOp(Date.now().toString(36)+Math.random().toString(36).slice(2,7),'add',{name,cat,store,done:false,ord:Date.now(),by:S.me,at:nowStr()});
+const storeOf=c=>catMap().get(c)?.[0]?.store||(/russ/.test(norm(c))?'Negozio russo':'Esselunga');
+/* reparto scritto a mano: se esiste già (anche con maiuscole diverse) si usa quello */
+const realCat=(sel,inp)=>{if(sel.value!==NEWC)return sel.value;const v=inp.value.trim();return[...catMap().keys()].find(c=>norm(c)===norm(v))||v};
+$('addC').addEventListener('change',()=>{$('addNew').hidden=$('addC').value!==NEWC;if(!$('addNew').hidden)$('addNew').focus()});
+$('addF').addEventListener('submit',e=>{e.preventDefault();const name=$('addN').value.trim();if(!name)return;const cat=realCat($('addC'),$('addNew'));if(!cat){$('addNew').focus();return}
+ const same=[...S.shop].find(([,i])=>norm(i.name)===norm(name));
+ if(same){shopOp(same[0],'upd',{...same[1],done:false,by:S.me,at:nowStr()});$('impmsg').textContent=''}
+ else newItem(name,cat,storeOf(cat));
+ $('addN').value='';$('addNew').value='';catOptions($('addC'),[...catMap().keys()],cat);$('addNew').hidden=true;
+ $('netMsg').textContent=same?'«'+same[1].name+'» era già in lista ('+catName(same[1])+'): ora è da comprare.':'Aggiunto in '+cat+'.'});
+$('onlyB').addEventListener('click',()=>{onlyBuy=!onlyBuy;$('onlyB').setAttribute('aria-pressed',onlyBuy);$('onlyB').classList.toggle('pri',onlyBuy);renderSpesa()});
+$('editB').addEventListener('click',()=>{editing=!editing;$('editB').setAttribute('aria-pressed',editing);$('editB').classList.toggle('pri',editing);$('editB').textContent=editing?'Fine':'Modifica lista';$('onlyB').hidden=editing;renderSpesa()});
+function openSheet(kind,key){const i=kind==='item'?S.shop.get(key):null;if(kind==='item'&&!i)return;sheet={kind,key};delArm=false;
+ $('sTitle').textContent=kind==='item'?'Modifica prodotto':'Modifica reparto';$('sItem').hidden=kind!=='item';$('sName').value=i?i.name:key;$('sName').maxLength=i?80:40;
+ if(i){catOptions($('sCat'),[...catMap().keys()],catName(i));$('sNew').value='';$('sNew').hidden=true;fillSel($('sStore'),storeList().map(x=>[x,x]),i.store||'Esselunga')}
+ $('sDel').textContent=i?'Elimina':'Elimina reparto';$('sov').classList.add('on');$('sName').focus()}
+const closeSheet=()=>{$('sov').classList.remove('on');sheet=null};
+$('sCat').addEventListener('change',()=>{$('sNew').hidden=$('sCat').value!==NEWC;if(!$('sNew').hidden)$('sNew').focus()});
+$('sForm').addEventListener('submit',e=>{e.preventDefault();const name=$('sName').value.trim();if(!sheet||!name)return;
+ if(sheet.kind==='item'){const i=S.shop.get(sheet.key);if(i){const cat=realCat($('sCat'),$('sNew'));if(!cat){$('sNew').focus();return}shopOp(sheet.key,'upd',{...i,name,cat,store:$('sStore').value,ord:cat===catName(i)?i.ord:Date.now(),by:S.me,at:nowStr()})}}
+ else if(name!==sheet.key)for(const it of catMap().get(sheet.key)||[]){const{id,...d}=it;shopOp(id,'upd',{...d,cat:name})}
+ closeSheet()});
+$('sDel').addEventListener('click',()=>{if(!sheet)return;if(!delArm){delArm=true;$('sDel').textContent=sheet.kind==='item'?'Tocca ancora per eliminare':'Elimina anche i '+(catMap().get(sheet.key)||[]).length+' prodotti?';return}
+ if(sheet.kind==='item')shopOp(sheet.key,'del');else for(const it of catMap().get(sheet.key)||[])shopOp(it.id,'del');closeSheet()});
+$('sClose').addEventListener('click',closeSheet);
+$('sov').addEventListener('click',e=>{if(e.target===$('sov'))closeSheet()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet)closeSheet()});
 $('shopList').addEventListener('change',e=>{const id=e.target.dataset.chk,i=id&&S.shop.get(id);if(i)shopOp(id,'upd',{...i,done:e.target.checked,by:S.me})});
-$('shopList').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b)shopOp(b.dataset.rm,'del')});
-$('clearDone').addEventListener('click',()=>{for(const[id,i]of[...S.shop])if(i.done)shopOp(id,'del')});
+$('shopList').addEventListener('click',e=>{const rm=e.target.closest('[data-rm]'),ed=e.target.closest('[data-edit]'),c=e.target.closest('[data-cat]');if(rm){const i=S.shop.get(rm.dataset.rm);if(!i)return;if(rm.dataset.arm){shopOp(rm.dataset.rm,'del')}else{rm.dataset.arm=1;rm.textContent='Elimina?'}}else if(ed)openSheet('item',ed.dataset.edit);else if(c)openSheet('cat',c.dataset.cat)});
 $('vSpesa').addEventListener('toggle',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)openSet[e.target.open?'add':'delete'](k)},true);
 $('recBox').addEventListener('click',e=>{const b=e.target.closest('[data-delrec]');if(!b)return;const id=b.dataset.delrec;if(delRec!==id){delRec=id;b.textContent='Tocca ancora per eliminare';return}delRec=null;del('receipts',id).then(saveCache).catch(()=>{b.textContent='Non riuscito: controlla la connessione'})});
 
@@ -612,7 +656,7 @@ render();
    A ogni apertura/ritorno in primo piano si legge la pagina "fresca" dal server;
    se il BUILD e' diverso da quello in uso, si ricarica da sola. */
 (()=>{
-const BUILD='2026-12-27-2';
+const BUILD='2026-12-27-3';
 let busy=false;
 async function check(){
  if(busy||!navigator.onLine)return;busy=true;
